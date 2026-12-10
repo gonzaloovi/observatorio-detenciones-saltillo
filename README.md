@@ -21,7 +21,7 @@ Para verlo en tu computadora no abras `index.html` con doble clic (el navegador 
 
 | Archivo | Contenido |
 | --- | --- |
-| `index.html` | La página completa (Leaflet 1.9.4 desde cdnjs; mapa base de CARTO/OpenStreetMap). |
+| `index.html` | La página completa (Leaflet 1.9.4 desde cdnjs; mapa base de OpenStreetMap, con Esri como alternativa). |
 | `data/colonias.json` | GeoJSON de 568 colonias de Saltillo (WGS84) con población, grado de marginación CONAPO 2020 y conteos agregados por año y grupo de motivo. |
 | `data/resumen.json` | Totales municipales y tasa de empate de colonias. |
 | `data/colonias_sin_empatar.csv` | Nombres de colonia capturados que no se pudieron ubicar en el catálogo, con su número de registros. |

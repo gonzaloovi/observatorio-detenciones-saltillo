@@ -60,6 +60,9 @@ header p{margin:8px 0 0;color:var(--mut);max-width:78ch}
     <label for="mot">Motivo
       <select id="mot"></select>
     </label>
+    <label for="opac">Opacidad de colonias
+      <input id="opac" type="range" min="0" max="100" step="5" value="60" style="min-height:40px;padding:0;width:150px;border:0">
+    </label>
     <label for="buscar">Buscar colonia
       <input id="buscar" list="lista-col" placeholder="Ej. Bellavista" autocomplete="off">
       <datalist id="lista-col"></datalist>
@@ -89,7 +92,7 @@ aside h2{font-size:22px;margin:4px 0 6px}
 .leg .t{font-weight:600;margin-bottom:5px}
 .leg .row{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .leg i{width:16px;height:12px;border-radius:2px;display:inline-block;border:1px solid rgba(0,0,0,.08)}
-.nota-base{position:absolute;right:10px;top:10px;z-index:500;font-size:12px;color:var(--mut);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;display:none}
+.nota-base{position:absolute;right:10px;top:60px;z-index:500;font-size:12px;color:var(--mut);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;display:none}
 @media(max-width:900px){main{grid-template-columns:1fr}aside{border-left:0;border-top:1px solid var(--line);max-height:none;position:static}#mapa{min-height:62vh}}
 </style>
 <main>
@@ -152,7 +155,7 @@ const MESES = {all:37,'2020':12,'2021':12,'2022':12,'2023':1};
 const PER_LBL = {all:'ene. 2020 – ene. 2023','2020':'2020','2021':'2021','2022':'2022','2023':'enero 2023'};
 const RAMPA = ['#f3e6d6','#e8bf9b','#d68e67','#b4573f','#7a2530'];
 const MINPOB = 500;
-const st = {ind:'tasa', per:'all', mot:'all', sel:null};
+const st = {ind:'tasa', per:'all', mot:'all', sel:null, opac:0.6};
 const $ = id => document.getElementById(id);
 const fmt = (v, d=0) => v==null||!isFinite(v) ? '—' : v.toLocaleString('es-MX',{minimumFractionDigits:d,maximumFractionDigits:d});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -196,7 +199,7 @@ function color(v) {
 function estilo(f) {
   const c = color(f.properties.__v);
   const elegido = st.sel === f.properties.id;
-  return {fillColor: c || 'transparent', fillOpacity: c ? 0.88 : 0, color: elegido ? '#14110f' : 'rgba(80,70,60,.45)',
+  return {fillColor: c || 'transparent', fillOpacity: c ? st.opac : 0, color: elegido ? '#14110f' : 'rgba(80,70,60,.55)',
           weight: elegido ? 2.5 : 0.5, dashArray: c ? null : '2 3'};
 }
 
@@ -301,6 +304,7 @@ for (const b of document.querySelectorAll('#ind button')) {
     try { localStorage.setItem('mapa-sal-ind', st.ind); } catch(e) {}
     pintar(); };
 }
+$('opac').oninput = e => { st.opac = e.target.value / 100; if (capa) capa.setStyle(estilo); };
 $('per').onchange = e => { st.per = e.target.value; pintar(); };
 sel.onchange = e => { st.mot = e.target.value; if (st.mot==='all' && st.ind==='pct') { st.ind='tasa'; for (const x of document.querySelectorAll('#ind button')) x.setAttribute('aria-pressed', x.dataset.v==='tasa'); } pintar(); };
 $('buscar').onchange = e => { const q = e.target.value.trim().toLowerCase(); const f = feats.find(x=>x.properties.nombre.toLowerCase()===q) || feats.find(x=>x.properties.nombre.toLowerCase().includes(q)); if (f) seleccionar(f.properties.id, true); };
@@ -312,9 +316,14 @@ function iniciar(fc) {
   $('lista-col').innerHTML = feats.map(f=>`<option value="${esc(f.properties.nombre)}">`).join('');
   if (window.L) {
     mapa = L.map('mapa', {zoomControl:true, preferCanvas:true, attributionControl:true}).setView([25.43,-100.99], 12);
-    const base = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:19, attribution:'© OpenStreetMap, © CARTO'});
-    let fallos = 0; base.on('tileerror', () => { if (++fallos === 3) $('notaBase').style.display='block'; });
-    base.addTo(mapa);
+    const OSM = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+    const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution: OSM});
+    const esri = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'Tiles © Esri — Esri, HERE, Garmin, © OpenStreetMap'});
+    let fallos = 0;
+    osm.on('tileerror', () => { if (++fallos === 4 && mapa.hasLayer(osm)) { mapa.removeLayer(osm); esri.addTo(mapa); } });
+    let fallosEsri = 0; esri.on('tileerror', () => { if (++fallosEsri === 4) $('notaBase').style.display='block'; });
+    osm.addTo(mapa);
+    L.control.layers({'OpenStreetMap': osm, 'Esri (calles)': esri}, null, {position:'topright', collapsed:true}).addTo(mapa);
     pintar();
     capa = L.geoJSON(fc, {style: estilo, onEachFeature: (f, l) => {
       l.bindTooltip(() => tip(f.properties), {sticky:true, direction:'top'});
@@ -324,8 +333,6 @@ function iniciar(fc) {
     }}).addTo(mapa);
     mapa.fitBounds(capa.getBounds(), {padding:[10,10]});
     setTimeout(() => { mapa.invalidateSize(); mapa.fitBounds(capa.getBounds(), {padding:[10,10]}); }, 200);
-    mapa.createPane('etiquetas'); mapa.getPane('etiquetas').style.zIndex = 450; mapa.getPane('etiquetas').style.pointerEvents = 'none';
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:19, pane:'etiquetas'}).addTo(mapa);
   } else { pintar(); $('mapa').insertAdjacentHTML('beforeend','<p class="sub" style="padding:20px">No se pudo cargar la librería del mapa.</p>'); }
 }
 
