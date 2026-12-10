@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapa de detenciones en Saltillo, 2020–2023</title>
+<meta name="claude:search" content="Mapa interactivo por colonia de las detenciones registradas por la policía municipal de Saltillo entre 2020 y enero de 2023. Se filtra por año, motivo e indicador (conteo, tasa por mil habitantes o proporción) y cada colonia abre una ficha con su perfil. Coropleta de colonias con panel lateral, al estilo de la mesa de gráficos de un periódico.">
+<meta name="description" content="Mapa interactivo por colonia de las detenciones registradas por la policía municipal de Saltillo, 2020–2023.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Spectral:wght@500;600&display=swap">
+<style>
+/* VOICE: mesa de gráficos de un periódico; sobrio, preciso, el hallazgo como título.
+   IDEA: la página de datos de una investigación periodística, con el mapa como pieza central.
+   PICTURE: coropleta de colonias a pantalla completa, panel con ranking y ficha de colonia.
+   COLOUR and TYPE: blanco y tinta, rampa secuencial arena→vino; Spectral titulares, Inter texto.
+   LAYOUT: barra de controles arriba, mapa a la izquierda y panel a la derecha; apilado en móvil. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e14);--ink:light-dark(#14110f,#ece8e3);--mut:light-dark(#5f5a55,#a19a93);--line:light-dark(#e4dfda,#2a2a33);--soft:light-dark(#f6f3ef,#16171f);--acc:light-dark(#1d2bd8,#8f99ff);--sea:light-dark(#eef0f2,#1a1c24)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Spectral,Georgia,serif;font-weight:600;line-height:1.08;text-wrap:balance;margin:0}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{padding:20px max(3vw,16px) 12px;border-bottom:1px solid var(--line)}
+header h1{font-size:clamp(26px,3.4vw,40px);max-width:30ch}
+header p{margin:8px 0 0;color:var(--mut);max-width:78ch}
+.ctl{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:end;margin-top:14px}
+.ctl label,.ctl .grp{display:grid;gap:3px;font-size:13px;color:var(--mut)}
+.seg button{color:var(--ink)}
+.ctl select,.ctl input{min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-size:15px}
+.seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:var(--bg);padding:8px 12px;min-height:40px;cursor:pointer;font-size:14px;white-space:nowrap}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+</style>
+<header>
+  <h1 id="titulo">Dónde viven las personas detenidas en Saltillo</h1>
+  <p id="bajada">Detenciones registradas por la policía municipal según la colonia de residencia del detenido, enero de 2020 a enero de 2023. Elige periodo, motivo e indicador; toca una colonia para ver su ficha.</p>
+  <div class="ctl" role="group" aria-label="Filtros">
+    <div class="grp"><span id="indLbl">Indicador</span>
+      <div class="seg" id="ind" role="group" aria-labelledby="indLbl">
+        <button data-v="tasa" aria-pressed="true">Tasa por 1,000 hab.</button>
+        <button data-v="n" aria-pressed="false">Detenciones</button>
+        <button data-v="pct" aria-pressed="false">% del motivo</button>
+      </div>
+    </div>
+    <label for="per">Periodo
+      <select id="per">
+        <option value="all">Ene. 2020 – ene. 2023</option>
+        <option value="2020">2020</option><option value="2021">2021</option><option value="2022">2022</option>
+        <option value="2023">Enero 2023</option>
+      </select>
+    </label>
+    <label for="mot">Motivo
+      <select id="mot"></select>
+    </label>
+    <label for="buscar">Buscar colonia
+      <input id="buscar" list="lista-col" placeholder="Ej. Bellavista" autocomplete="off">
+      <datalist id="lista-col"></datalist>
+    </label>
+  </div>
+</header>
+
+<style>
+main{display:grid;grid-template-columns:minmax(0,1fr) 380px;min-height:calc(100vh - 200px)}
+#mapa{min-height:560px;background:var(--sea);position:relative}
+.leaflet-container{background:var(--sea);font:inherit}
+aside{border-left:1px solid var(--line);padding:18px 20px 28px;overflow:auto;max-height:calc(100vh - 160px);position:sticky;top:0}
+.kpi{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;margin:6px 0 18px}
+.kpi b{display:block;font:600 clamp(22px,2.4vw,28px)/1.1 Spectral,Georgia,serif;font-variant-numeric:tabular-nums}
+.kpi span{font-size:13px;color:var(--mut)}
+aside h2{font-size:22px;margin:4px 0 6px}
+.sub{font-size:13px;color:var(--mut);margin:0 0 12px}
+.rk{list-style:none;margin:0;padding:0;counter-reset:r}
+.rk li{counter-increment:r}
+.rk button{all:unset;box-sizing:border-box;display:grid;grid-template-columns:1.6em minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;padding:7px 4px;border-bottom:1px solid var(--line);cursor:pointer;min-height:40px}
+.rk button::before{content:counter(r);color:var(--mut);font-size:13px;text-align:right}
+.rk button:hover,.rk button:focus-visible{background:var(--soft)}
+.rk .v{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.rk .bar{grid-column:2/4;height:4px;background:var(--soft);border-radius:2px;margin-top:-4px}
+.rk .bar i{display:block;height:100%;background:#a94a3b;border-radius:2px}
+.leg{position:absolute;left:12px;bottom:14px;z-index:500;background:color-mix(in srgb,var(--bg) 92%,transparent);border:1px solid var(--line);border-radius:6px;padding:8px 10px;font-size:12px;max-width:260px}
+.leg .t{font-weight:600;margin-bottom:5px}
+.leg .row{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.leg i{width:16px;height:12px;border-radius:2px;display:inline-block;border:1px solid rgba(0,0,0,.08)}
+.nota-base{position:absolute;right:10px;top:10px;z-index:500;font-size:12px;color:var(--mut);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 8px;display:none}
+@media(max-width:900px){main{grid-template-columns:1fr}aside{border-left:0;border-top:1px solid var(--line);max-height:none;position:static}#mapa{min-height:62vh}}
+</style>
+<main>
+  <div id="mapa" role="region" aria-label="Mapa de colonias de Saltillo">
+    <div class="leg" id="leyenda" aria-live="polite"></div>
+    <div class="nota-base" id="notaBase">Mapa base no disponible; se muestran solo las colonias.</div>
+  </div>
+  <aside id="panel">
+    <div id="resumen">
+      <p class="sub">Cargando colonias…</p>
+    </div>
+    <div id="ficha" hidden></div>
+    <h2 id="rkTitulo">Colonias con valores más altos</h2>
+    <p class="sub" id="rkSub"></p>
+    <ol class="rk" id="ranking"></ol>
+  </aside>
+</main>
+
+<style>
+.ficha{border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:22px;background:var(--soft)}
+.ficha .cab{display:flex;justify-content:space-between;gap:10px;align-items:start}
+.ficha button.x{border:0;background:none;font-size:22px;line-height:1;cursor:pointer;color:var(--mut);min-width:44px;min-height:44px}
+.ficha dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;margin:10px 0 12px;font-size:14px}
+.ficha dt{color:var(--mut)}.ficha dd{margin:0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hb{display:grid;grid-template-columns:9.5em minmax(0,1fr) 3.2em;gap:6px;align-items:center;font-size:13px;margin:3px 0}
+.hb .tr{height:10px;background:var(--bg);border-radius:2px}
+.hb .tr i{display:block;height:100%;border-radius:2px;background:var(--mut)}
+.hb.on .tr i{background:#a94a3b}
+.hb .n{text-align:right;font-variant-numeric:tabular-nums}
+.ficha h3{font-size:13px;font-weight:600;margin:12px 0 4px}
+.anios{display:flex;gap:6px;align-items:end;height:64px;margin-top:4px}
+.anios div{flex:1;display:flex;flex-direction:column;justify-content:end;align-items:center;font-size:12px;color:var(--mut);height:100%}
+.anios i{display:block;width:70%;background:var(--mut);border-radius:2px 2px 0 0;min-height:1px}
+footer{border-top:1px solid var(--line);padding:24px max(3vw,16px) 40px;color:var(--mut);font-size:14px}
+footer h2{font-size:20px;color:var(--ink);margin-bottom:8px}
+footer ul{margin:8px 0;padding-left:1.2em;max-width:90ch}
+footer li{margin:4px 0}
+</style>
+<footer>
+  <h2>Notas sobre los datos</h2>
+  <ul>
+    <li><b>Fuente:</b> bases de detenidos de la comandancia de policía de Saltillo, 2020–2023, unificadas y anonimizadas (sin nombres ni domicilios). Catálogo de colonias con población total y grado de marginación CONAPO 2020.</li>
+    <li><b>Periodo:</b> de febrero a diciembre de 2023 la base no trae colonia, por eso el mapa cubre de enero de 2020 a enero de 2023 (37 meses). Agosto y noviembre de 2020 se capturaron solo hasta el día 22.</li>
+    <li><b>Colonia:</b> es la del domicilio del detenido, no necesariamente el lugar de la detención. El nombre se empató con el catálogo por texto normalizado; <span id="empate">86 %</span> de los registros con colonia quedó ubicado. El resto aparece en <code>data/colonias_sin_empatar.csv</code>.</li>
+    <li><b>Tasa:</b> detenciones por cada 1,000 habitantes al año (se anualiza según los meses del periodo). Se omite en colonias con menos de 500 habitantes, donde una sola detención dispara la tasa. La población del catálogo está interpolada por polígono.</li>
+    <li><b>Motivos:</b> agrupados a partir del texto libre del registro. «Faltas de orden público» incluye alteración del orden público y otras faltas de convivencia; «Robo y daños» incluye allanamiento y receptación.</li>
+    <li><b>Reincidencia:</b> proporción de registros de la colonia que corresponden a personas detenidas dos veces o más en toda la base; estimada por nombre, con el riesgo de homónimos.</li>
+  </ul>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const GR = [
+  ['aop','Faltas de orden público'],['pf','Petición familiar'],['alc','Alcohol / tóxicos en vía pública'],['rina','Riña'],
+  ['drog','Posesión de drogas'],['tran','Tránsito (art. 67, conducción)'],['les','Lesiones y amenazas'],
+  ['pat','Robo y daños'],['vf','Violencia familiar'],['otro','Otros (armas, sexuales, homicidio…)']
+];
+const MESES = {all:37,'2020':12,'2021':12,'2022':12,'2023':1};
+const PER_LBL = {all:'ene. 2020 – ene. 2023','2020':'2020','2021':'2021','2022':'2022','2023':'enero 2023'};
+const RAMPA = ['#f3e6d6','#e8bf9b','#d68e67','#b4573f','#7a2530'];
+const MINPOB = 500;
+const st = {ind:'tasa', per:'all', mot:'all', sel:null};
+const $ = id => document.getElementById(id);
+const fmt = (v, d=0) => v==null||!isFinite(v) ? '—' : v.toLocaleString('es-MX',{minimumFractionDigits:d,maximumFractionDigits:d});
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+const sel = $('mot');
+sel.innerHTML = '<option value="all">Todos los motivos</option>' + GR.map(([k,l]) => `<option value="${k}">${esc(l)}</option>`).join('');
+
+let feats = [], capa = null, mapa = null, cortes = [];
+try { st.ind = localStorage.getItem('mapa-sal-ind') || st.ind; } catch(e) {}
+
+function cuenta(p, per, mot) {
+  const pers = per==='all' ? ['2020','2021','2022','2023'] : [per];
+  let s = 0;
+  for (const y of pers) { const a = p.m[y]; if (!a) continue;
+    if (mot==='all') s += a.reduce((x,v)=>x+v,0); else s += a[GR.findIndex(g=>g[0]===mot)]; }
+  return s;
+}
+function valor(p) {
+  const n = cuenta(p, st.per, st.mot);
+  if (st.ind==='n') return n;
+  if (st.ind==='tasa') return p.pob >= MINPOB ? n / p.pob * 1000 * 12 / MESES[st.per] : null;
+  if (st.mot==='all') return null;
+  const t = cuenta(p, st.per, 'all');
+  return t >= 20 ? n / t * 100 : null;
+}
+function unidad() { return st.ind==='n' ? 'detenciones' : st.ind==='tasa' ? 'por 1,000 hab. al año' : '% de las detenciones de la colonia'; }
+function dec() { return st.ind==='n' ? 0 : 1; }
+
+function calcCortes() {
+  const vs = feats.map(f => f.v).filter(v => v!=null && v>0).sort((a,b)=>a-b);
+  if (!vs.length) return [];
+  const q = [0.2,0.4,0.6,0.8].map(p => vs[Math.min(vs.length-1, Math.floor(p*vs.length))]);
+  return [...new Set(q)];
+}
+function color(v) {
+  if (v==null) return null;
+  if (v===0) return RAMPA[0];
+  let i = 0; while (i < cortes.length && v > cortes[i]) i++;
+  return RAMPA[Math.min(i + (cortes.length < 4 ? 4 - cortes.length : 0), 4)];
+}
+function estilo(f) {
+  const c = color(f.properties.__v);
+  const elegido = st.sel === f.properties.id;
+  return {fillColor: c || 'transparent', fillOpacity: c ? 0.88 : 0, color: elegido ? '#14110f' : 'rgba(80,70,60,.45)',
+          weight: elegido ? 2.5 : 0.5, dashArray: c ? null : '2 3'};
+}
+
+function leyenda() {
+  const lo = [0, ...cortes], hi = [...cortes, Infinity];
+  const off = cortes.length < 4 ? 4 - cortes.length : 0;
+  let rows = lo.map((a,i) => {
+    const txt = hi[i]===Infinity ? `más de ${fmt(a,dec())}` : `${fmt(a,dec())} – ${fmt(hi[i],dec())}`;
+    return `<div class="row"><i style="background:${RAMPA[i+off]}"></i>${txt}</div>`;
+  }).join('');
+  rows += `<div class="row"><i style="background:transparent;border:1px dashed #999"></i>${st.ind==='tasa' ? 'menos de 500 hab.' : 'sin dato suficiente'}</div>`;
+  const mot = st.mot==='all' ? 'todos los motivos' : GR.find(g=>g[0]===st.mot)[1].toLowerCase();
+  $('leyenda').innerHTML = `<div class="t">${esc(unidad().replace(/^./,c=>c.toUpperCase()))}</div><div style="color:var(--mut);margin-bottom:4px">${esc(mot)} · ${esc(PER_LBL[st.per])}</div>${rows}`;
+}
+
+function resumen() {
+  const tot = feats.reduce((s,f)=>s+cuenta(f.properties, st.per, st.mot),0);
+  const all = feats.reduce((s,f)=>s+cuenta(f.properties, st.per, 'all'),0);
+  const con = feats.filter(f=>cuenta(f.properties, st.per, st.mot)>0).length;
+  const orden = feats.map(f=>cuenta(f.properties, st.per, st.mot)).sort((a,b)=>b-a);
+  let acc=0, k=0; while (k<orden.length && acc < tot/2) { acc += orden[k]; k++; }
+  const mot = st.mot==='all' ? 'Todos los motivos' : GR.find(g=>g[0]===st.mot)[1];
+  $('resumen').innerHTML = `<p class="sub">${esc(mot)} · ${esc(PER_LBL[st.per])}</p>
+    <div class="kpi">
+      <div><b>${fmt(tot)}</b><span>detenciones ubicadas en el mapa</span></div>
+      <div><b>${st.mot==='all' ? fmt(con) : fmt(tot/all*100,1)+' %'}</b><span>${st.mot==='all' ? 'colonias con al menos una' : 'del total del periodo'}</span></div>
+      <div><b>${fmt(k)}</b><span>colonias concentran la mitad</span></div>
+      <div><b>${fmt(tot / MESES[st.per],0)}</b><span>detenciones al mes, en promedio</span></div>
+    </div>`;
+}
+
+function ranking() {
+  const r = feats.filter(f=>f.v!=null && f.v>0).sort((a,b)=>b.v-a.v).slice(0,15);
+  const mx = r.length ? r[0].v : 1;
+  $('rkSub').textContent = `${unidad()} · ${st.ind==='tasa' ? 'colonias de 500 hab. o más' : st.ind==='pct' ? 'colonias con 20 detenciones o más' : 'top 15'}`;
+  $('ranking').innerHTML = r.map(f => `<li><button data-id="${esc(f.properties.id)}"><span>${esc(f.properties.nombre)}</span><span class="v">${fmt(f.v,dec())}${st.ind==='pct'?' %':''}</span><span class="bar"><i style="width:${(f.v/mx*100).toFixed(1)}%"></i></span></button></li>`).join('')
+    || '<li class="sub">Sin datos para esta combinación.</li>';
+}
+
+function ficha(id) {
+  const f = feats.find(x=>x.properties.id===id); const box = $('ficha');
+  if (!f) { box.hidden = true; box.innerHTML=''; return; }
+  const p = f.properties;
+  const tot = cuenta(p, st.per, 'all');
+  const porG = GR.map(([k,l]) => [k,l,cuenta(p, st.per, k)]).sort((a,b)=>b[2]-a[2]);
+  const mx = Math.max(1, ...porG.map(g=>g[2]));
+  const anios = ['2020','2021','2022'].map(y => [y, cuenta(p, y, st.mot)]);
+  const ma = Math.max(1, ...anios.map(a=>a[1]));
+  const tasa = p.pob >= MINPOB ? tot / p.pob * 1000 * 12 / MESES[st.per] : null;
+  const pct = (a,b) => b ? fmt(a/b*100,0)+' %' : '—';
+  box.hidden = false;
+  box.innerHTML = `<div class="ficha"><div class="cab"><div><h2>${esc(p.nombre)}</h2>
+      <p class="sub" style="margin:2px 0 0">Marginación ${esc((p.gm||'sin dato').toLowerCase())} · ${fmt(p.pob)} hab.</p></div>
+      <button class="x" id="cerrar" aria-label="Cerrar ficha">×</button></div>
+    <dl>
+      <dt>Detenciones (${esc(PER_LBL[st.per])})</dt><dd>${fmt(tot)}</dd>
+      <dt>Tasa por 1,000 hab. al año</dt><dd>${tasa==null?'— (menos de 500 hab.)':fmt(tasa,1)}</dd>
+      <dt style="grid-column:1/3;font-size:12px;margin-top:4px">Perfil, ene. 2020 – ene. 2023 (${fmt(p.n)} registros)</dt>
+      <dt>Mujeres</dt><dd>${pct(p.muj,p.n)}</dd>
+      <dt>Menores de 18 años</dt><dd>${pct(p.men,p.n)}</dd>
+      <dt>Edad mediana</dt><dd>${p.ed==null?'—':fmt(p.ed,0)+' años'}</dd>
+      <dt>Al Juez Calificador</dt><dd>${pct(p.jc,p.n)}</dd>
+      <dt>Entre 20:00 y 05:59</dt><dd>${pct(p.noc,p.hn)}</dd>
+      <dt>De personas detenidas 2+ veces</dt><dd>${pct(p.rep,p.idn)}</dd>
+    </dl>
+    <h3>Motivos (${esc(PER_LBL[st.per])})</h3>
+    ${porG.map(([k,l,n]) => `<div class="hb${k===st.mot?' on':''}"><span>${esc(l.replace(/ \(.*\)$/,''))}</span><span class="tr"><i style="width:${(n/mx*100).toFixed(1)}%"></i></span><span class="n">${fmt(n)}</span></div>`).join('')}
+    <h3>Por año${st.mot==='all'?'':' · '+esc(GR.find(g=>g[0]===st.mot)[1].toLowerCase())}</h3>
+    <div class="anios">${anios.map(([y,n]) => `<div><span style="color:var(--ink);font-variant-numeric:tabular-nums">${fmt(n)}</span><i style="height:${(n/ma*42).toFixed(1)}px"></i>${y}</div>`).join('')}</div>
+  </div>`;
+  $('cerrar').onclick = () => seleccionar(null);
+}
+
+function seleccionar(id, zoom) {
+  st.sel = id;
+  if (capa) capa.setStyle(estilo);
+  ficha(id);
+  if (id && zoom && mapa) { const f = feats.find(x=>x.properties.id===id); if (f) { const l = L.geoJSON(f); mapa.fitBounds(l.getBounds(), {maxZoom:15, padding:[30,30]}); } }
+}
+
+function pintar() {
+  for (const f of feats) { f.v = valor(f.properties); f.properties.__v = f.v; }
+  cortes = calcCortes();
+  if (capa) capa.setStyle(estilo);
+  leyenda(); resumen(); ranking(); if (st.sel) ficha(st.sel);
+  const mot = st.mot==='all' ? '' : ' por ' + GR.find(g=>g[0]===st.mot)[1].toLowerCase().replace(/ \(.*\)$/,'');
+  $('titulo').textContent = st.ind==='pct' && st.mot!=='all' ? `Qué peso tienen las detenciones${mot} en cada colonia` : `Dónde viven las personas detenidas${mot} en Saltillo`;
+}
+
+function tip(p) {
+  const v = p.__v;
+  const vt = v==null ? (st.ind==='tasa' ? 'menos de 500 hab.' : 'sin dato suficiente') : `${fmt(v,dec())}${st.ind==='pct'?' %':''} ${unidad()}`;
+  return `<b>${esc(p.nombre)}</b><br>${esc(vt)}<br><span style="opacity:.7">${fmt(cuenta(p, st.per, st.mot))} detenciones · ${fmt(p.pob)} hab.</span>`;
+}
+
+// controles
+for (const b of document.querySelectorAll('#ind button')) {
+  b.setAttribute('aria-pressed', b.dataset.v===st.ind);
+  b.onclick = () => { st.ind = b.dataset.v;
+    if (st.ind==='pct' && st.mot==='all') { st.mot='drog'; sel.value='drog'; }
+    for (const x of document.querySelectorAll('#ind button')) x.setAttribute('aria-pressed', x===b);
+    try { localStorage.setItem('mapa-sal-ind', st.ind); } catch(e) {}
+    pintar(); };
+}
+$('per').onchange = e => { st.per = e.target.value; pintar(); };
+sel.onchange = e => { st.mot = e.target.value; if (st.mot==='all' && st.ind==='pct') { st.ind='tasa'; for (const x of document.querySelectorAll('#ind button')) x.setAttribute('aria-pressed', x.dataset.v==='tasa'); } pintar(); };
+$('buscar').onchange = e => { const q = e.target.value.trim().toLowerCase(); const f = feats.find(x=>x.properties.nombre.toLowerCase()===q) || feats.find(x=>x.properties.nombre.toLowerCase().includes(q)); if (f) seleccionar(f.properties.id, true); };
+$('ranking').onclick = e => { const b = e.target.closest('button[data-id]'); if (b) seleccionar(b.dataset.id, true); };
+
+// mapa
+function iniciar(fc) {
+  feats = fc.features;
+  $('lista-col').innerHTML = feats.map(f=>`<option value="${esc(f.properties.nombre)}">`).join('');
+  if (window.L) {
+    mapa = L.map('mapa', {zoomControl:true, preferCanvas:true, attributionControl:true}).setView([25.43,-100.99], 12);
+    const base = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_nolabels/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:19, attribution:'© OpenStreetMap, © CARTO'});
+    let fallos = 0; base.on('tileerror', () => { if (++fallos === 3) $('notaBase').style.display='block'; });
+    base.addTo(mapa);
+    pintar();
+    capa = L.geoJSON(fc, {style: estilo, onEachFeature: (f, l) => {
+      l.bindTooltip(() => tip(f.properties), {sticky:true, direction:'top'});
+      l.on('click', () => seleccionar(f.properties.id));
+      l.on('mouseover', () => l.setStyle({weight:2, color:'#14110f'}));
+      l.on('mouseout', () => capa.resetStyle(l));
+    }}).addTo(mapa);
+    mapa.fitBounds(capa.getBounds(), {padding:[10,10]});
+    setTimeout(() => { mapa.invalidateSize(); mapa.fitBounds(capa.getBounds(), {padding:[10,10]}); }, 200);
+    mapa.createPane('etiquetas'); mapa.getPane('etiquetas').style.zIndex = 450; mapa.getPane('etiquetas').style.pointerEvents = 'none';
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}{r}.png', {subdomains:'abcd', maxZoom:19, pane:'etiquetas'}).addTo(mapa);
+  } else { pintar(); $('mapa').insertAdjacentHTML('beforeend','<p class="sub" style="padding:20px">No se pudo cargar la librería del mapa.</p>'); }
+}
+
+fetch('data/colonias.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then(iniciar)
+  .catch(err => { $('resumen').innerHTML = `<p class="sub">No se pudieron cargar los datos (${esc(err.message)}). Si abriste el archivo directamente, sírvelo con GitHub Pages o con <code>python -m http.server</code>.</p>`; });
+fetch('data/resumen.json').then(r=>r.json()).then(r => { $('empate').textContent = fmt(r.empatados / r.total_con_colonia * 100, 0) + ' %'; }).catch(()=>{});
+}
+</script>
+</body>
+</html>
